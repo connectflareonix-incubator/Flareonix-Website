@@ -37,7 +37,8 @@ def build_events_router(db, verify_admin, get_current_user):
         return ev
 
     async def _clean_input(inp: EventInput, self_id: str = None) -> dict:
-        data = inp.model_dump()
+        # Preserve stored optional fields (notably large Base64 banners) when omitted by partial updates.
+        data = inp.model_dump(exclude_unset=True)
         slug = (data.get("slug") or "").strip().lower() or _slugify(data["title"])
         if not SLUG_RE.match(slug):
             raise HTTPException(400, "Slug may only contain lowercase letters, numbers and hyphens")
