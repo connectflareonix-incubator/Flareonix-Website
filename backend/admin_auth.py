@@ -147,13 +147,19 @@ def build_admin_auth(db):
         return any(rec and rec.get("locked_until", "") > now for rec in (legacy, current))
 
     async def _fail(ident: str, limit: int):
+        # Seed a new v2 counter from any legacy partial-failure count. The legacy
+        # document is never modified; after v2 creation, increments are atomic.
+        legacy = await db.login_attempts.find_one(
+            {"identifier": ident}, {"_id": 0, "count": 1}
+        ) or {}
+        legacy_count = max(0, int(legacy.get("count", 0) or 0))
         # The v2 collection uses MongoDB's built-in unique _id index. A single
         # update pipeline increments and applies the threshold atomically.
         now = _now().isoformat()
         lock_until = (_now() + timedelta(minutes=LOCK_MINUTES)).isoformat()
         counters = db.admin_login_attempt_counters_v2
         pipeline = [
-            {"$set": {"_next_count": {"$add": [{"$ifNull": ["$count", 0]}, 1]}}},
+            {"$set": {"_next_count": {"$add": [{"$ifNull": ["$count", legacy_count]}, 1]}}},
             {"$set": {
                 "count": {"$cond": [{"$gte": ["$_next_count", limit]}, 0, "$_next_count"]},
                 "last_failed": now,
