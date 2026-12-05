@@ -18,6 +18,7 @@ const Events = () => {
   const [items, setItems] = useState(null);
   const [editing, setEditing] = useState(null); // 'new' | id
   const [form, setForm] = useState(empty);
+  const [originalCoverImage, setOriginalCoverImage] = useState(null);
   const [managing, setManaging] = useState(null); // event object for comments
   const [comments, setComments] = useState([]);
   const [managingWaitlist, setManagingWaitlist] = useState(null); // event object for waitlist
@@ -26,9 +27,10 @@ const Events = () => {
   const load = async () => setItems(await adminApi.listEvents());
   useEffect(() => { load(); }, []);
 
-  const openNew = () => { setForm(empty); setEditing('new'); };
+  const openNew = () => { setForm(empty); setOriginalCoverImage(null); setEditing('new'); };
   const openEdit = (e) => {
     setForm({ ...empty, ...e, guests: e.guests || [], highlights: e.highlights || [] });
+    setOriginalCoverImage(e.cover_image_url || '');
     setEditing(e.id);
   };
 
@@ -36,7 +38,12 @@ const Events = () => {
     if (!form.title.trim()) { toast.error('Title is required'); return; }
     try {
       if (editing === 'new') await adminApi.createEvent(form);
-      else await adminApi.updateEvent(editing, form);
+      else {
+        const payload = { ...form };
+        // Avoid retransmitting a large unchanged Base64 banner on every edit.
+        if ((form.cover_image_url || '') === (originalCoverImage || '')) delete payload.cover_image_url;
+        await adminApi.updateEvent(editing, payload);
+      }
       toast.success('Saved'); setEditing(null); load();
     } catch (err) { toast.error(err.response?.data?.detail || 'Failed to save'); }
   };
