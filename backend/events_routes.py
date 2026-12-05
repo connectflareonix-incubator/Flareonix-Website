@@ -46,10 +46,13 @@ def build_events_router(db, verify_admin, get_current_user):
         if clash:
             raise HTTPException(400, "Another event already uses this URL slug")
         data["slug"] = slug
-        link = (data.get("registration_link") or "").strip()
-        if link and not link.startswith("https://"):
-            raise HTTPException(400, "Registration link must start with https://")
-        data["registration_link"] = link or None
+        # Only validate/write the registration link when the caller supplied it.
+        # Omitting it in a partial update must preserve the stored value.
+        if "registration_link" in data:
+            link = (data.get("registration_link") or "").strip()
+            if link and not link.startswith("https://"):
+                raise HTTPException(400, "Registration link must start with https://")
+            data["registration_link"] = link or None
         return data
 
     # ============ PUBLIC ============
