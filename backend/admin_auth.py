@@ -11,6 +11,7 @@ from html import escape
 import bcrypt
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, Field
 
 from email_service import send_email
@@ -137,16 +138,41 @@ def build_admin_auth(db):
         return claims["sub"]
 
     async def _locked(ident: str) -> bool:
-        rec = await db.login_attempts.find_one({"identifier": ident}, {"_id": 0})
-        return bool(rec and rec.get("locked_until", "") > _now().isoformat())
+        now = _now().isoformat()
+        # Read both stores during the compatibility period so pre-deployment lockouts remain active.
+        legacy = await db.login_attempts.find_one({"identifier": ident}, {"_id": 0, "locked_until": 1})
+        current = await db.admin_login_attempt_counters_v2.find_one(
+            {"_id": ident}, {"_id": 0, "locked_until": 1}
+        )
+        return any(rec and rec.get("locked_until", "") > now for rec in (legacy, current))
 
     async def _fail(ident: str, limit: int):
-        rec = await db.login_attempts.find_one({"identifier": ident}, {"_id": 0}) or {}
-        count = rec.get("count", 0) + 1
-        upd = {"identifier": ident, "count": count, "last_failed": _now().isoformat()}
-        if count >= limit:
-            upd.update(count=0, locked_until=(_now() + timedelta(minutes=LOCK_MINUTES)).isoformat())
-        await db.login_attempts.update_one({"identifier": ident}, {"$set": upd}, upsert=True)
+        # The v2 collection uses MongoDB's built-in unique _id index. A single
+        # update pipeline increments and applies the threshold atomically.
+        now = _now().isoformat()
+        lock_until = (_now() + timedelta(minutes=LOCK_MINUTES)).isoformat()
+        counters = db.admin_login_attempt_counters_v2
+        pipeline = [
+            {"$set": {"_next_count": {"$add": [{"$ifNull": ["$count", 0]}, 1]}}},
+            {"$set": {
+                "count": {"$cond": [{"$gte": ["$_next_count", limit]}, 0, "$_next_count"]},
+                "last_failed": now,
+                "locked_until": {
+                    "$cond": [
+                        {"$gte": ["$_next_count", limit]},
+                        lock_until,
+                        {"$ifNull": ["$locked_until", ""]},
+                    ]
+                },
+            }},
+            {"$unset": "_next_count"},
+        ]
+        try:
+            await counters.update_one({"_id": ident}, pipeline, upsert=True)
+        except DuplicateKeyError:
+            # Two first-time failures can race to upsert the same _id. The winner
+            # creates the document; retry the loser's increment without upsert.
+            await counters.update_one({"_id": ident}, pipeline, upsert=False)
 
     async def verify_admin_reauth(request: Request, expected_admin: str):
         token = request.cookies.get(REAUTH_COOKIE)
@@ -185,6 +211,7 @@ def build_admin_auth(db):
             await audit("reauth_failed", request, admin)
             raise HTTPException(401, "Password confirmation failed")
         await db.login_attempts.delete_many({"identifier": {"$in": [ident, glob]}})
+        await db.admin_login_attempt_counters_v2.delete_many({"_id": {"$in": [ident, glob]}})
         reauth_jti = uuid.uuid4().hex
         token_version = doc.get("token_version", 1)
         expires_at = _now() + timedelta(seconds=REAUTH_SECONDS)
@@ -286,6 +313,7 @@ def build_admin_auth(db):
         )
         await db.admin_reset_tokens.update_many({"used": False}, {"$set": {"used": True}})
         await db.login_attempts.delete_many({})
+        await db.admin_login_attempt_counters_v2.delete_many({})
         response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         response.delete_cookie(REAUTH_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         await audit("password_reset", request)
