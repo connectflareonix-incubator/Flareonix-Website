@@ -211,7 +211,7 @@ class TestBlogFlow:
         assert "user_id" not in public_comment
 
         # Public post detail must not disclose internal identifiers in its comment list.
-        detail = requests.get(f"{API}/blog/posts/{slug}")
+        detail = requests.get(f"{API}/blog/posts/{slug}", headers=h)
         assert detail.status_code == 200
         visible = next(c for c in detail.json()["comments"] if c["id"] == cid)
         assert "user_email" not in visible
