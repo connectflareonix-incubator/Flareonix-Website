@@ -326,6 +326,19 @@ async def google_callback(request: Request, response: Response):
             }
         )
         if token_response.status_code != 200:
+            # Log only Google's non-secret error classification; never log codes,
+            # client credentials, tokens, or PKCE verifiers.
+            try:
+                google_error = token_response.json()
+                error_code = str(google_error.get("error", "unknown"))[:80]
+                error_description = str(google_error.get("error_description", ""))[:240]
+            except (ValueError, TypeError):
+                error_code = "unparseable_error"
+                error_description = ""
+            logging.warning(
+                "Google OAuth token exchange failed: status=%s error=%s description=%s",
+                token_response.status_code, error_code, error_description
+            )
             raise HTTPException(status_code=401, detail="Failed to exchange code")
         tokens = token_response.json()
         userinfo_response = await client.get(
@@ -765,6 +778,10 @@ async def root():
 # Include the router in the main app
 app.include_router(api_router)
 app.include_router(admin_auth_router)
+from ai_tools import build_router as build_ai_router
+app.include_router(build_ai_router(db, get_current_user))
+from events_routes import build_events_router
+app.include_router(build_events_router(db, verify_admin, get_current_user))
 
 # AI Tools router (Claude Sonnet 4.5 via Emergent LLM Key)
 

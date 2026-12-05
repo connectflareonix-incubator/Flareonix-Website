@@ -64,6 +64,12 @@ async def init_db(db):
     await db.projects.create_index("display_order")
     await db.collaborations.create_index("display_order")
     await db.announcements.create_index("is_active")
+    await db.events.create_index("published")
+    await db.events.create_index("display_order")
+    await db.events.create_index("slug", sparse=True)
+    await db.event_comments.create_index("event_id")
+    await db.event_comments.create_index("created_at")
+    await db.event_waitlist.create_index([("event_id", 1), ("email", 1)])
     await db.site_settings.create_index("key", unique=True)
     await db.legal_policies.create_index("slug", unique=True)
     await db.legal_policy_drafts.create_index("slug", unique=True)
@@ -72,6 +78,8 @@ async def init_db(db):
     await db.webhook_endpoints.create_index("name", unique=True)
     await db.ai_generations.create_index("user_id")
     await db.ai_generations.create_index("created_at")
+    await db.ai_usage_limits.create_index([("scope", 1), ("key", 1)], unique=True)
+    await db.ai_usage_limits.create_index("expires_at", expireAfterSeconds=0)
 
     # Seed site settings (upsert defaults — won't overwrite existing values)
     for k, v in DEFAULT_SETTINGS.items():
