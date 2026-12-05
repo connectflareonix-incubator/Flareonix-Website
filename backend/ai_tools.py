@@ -15,13 +15,13 @@ import httpx
 # Gemini Developer API model; free-tier quota and availability depend on the
 # Google AI Studio project and may change.
 MODELS = {
-    "gemini-2.5-flash-lite": {
+    "gemini-3.5-flash-lite": {
         "provider": "google",
         "label": "Gemini 2.5 Flash-Lite",
         "hint": "Fast, cost-efficient generation",
     },
 }
-DEFAULT_MODEL = "gemini-2.5-flash-lite"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
 # Conservative launch guardrails. These cap request volume, not a guaranteed
 # currency spend; actual billing remains token/model dependent.
