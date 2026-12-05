@@ -249,6 +249,7 @@ def build_admin_auth(db):
             await audit("login_failed", request, email)
             raise HTTPException(401, "Invalid email or password")
         await db.login_attempts.delete_many({"identifier": {"$in": [ident, glob]}})
+        await db.admin_login_attempt_counters_v2.delete_many({"_id": {"$in": [ident, glob]}})
         token = jwt.encode({"sub": ADMIN_EMAIL, "type": "admin", "ver": doc.get("token_version", 1),
                             "exp": _now() + timedelta(hours=TOKEN_HOURS)}, JWT_SECRET, algorithm="HS256")
         response.set_cookie(COOKIE, token, httponly=True, secure=True, samesite="lax",
