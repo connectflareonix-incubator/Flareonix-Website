@@ -454,3 +454,33 @@ def test_zz_cleanup():
     for uid in CREATED["user_ids"]:
         _db.users.delete_many({"user_id": uid})
         _db.user_sessions.delete_many({"user_id": uid})
+
+
+# ---------- EVENT PARTIAL UPDATE REGRESSION ----------
+@pytest.mark.skipif(not RUN_ADMIN_INTEGRATION_TESTS or not ADMIN_EMAIL or not ADMIN_PASSWORD, reason="Set RUN_ADMIN_INTEGRATION_TESTS=1 and admin credentials to run against a dedicated test database")
+class TestEventPartialUpdate:
+    def test_omitting_registration_link_preserves_existing_value(self):
+        registration_link = "https://example.com/flareonix-test-registration"
+        payload = {
+            "title": f"TEST Event Partial Update {uuid.uuid4().hex[:6]}",
+            "date": "20 December 2026",
+            "venue": "Test Venue",
+            "description": "Dedicated integration test event",
+            "registration_link": registration_link,
+            "capacity": 10,
+            "status": "upcoming",
+            "published": False,
+        }
+        created = requests.post(f"{API}/admin/events", json=payload, headers=AUTH)
+        assert created.status_code == 200, created.text
+        event_id = created.json()["id"]
+        try:
+            updated = requests.put(
+                f"{API}/admin/events/{event_id}",
+                json={"title": payload["title"], "description": "Updated description"},
+                headers=AUTH,
+            )
+            assert updated.status_code == 200, updated.text
+            assert updated.json().get("registration_link") == registration_link
+        finally:
+            requests.delete(f"{API}/admin/events/{event_id}", headers=AUTH)
