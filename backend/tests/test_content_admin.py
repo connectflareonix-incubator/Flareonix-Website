@@ -200,13 +200,27 @@ class TestBlogFlow:
         r = requests.post(f"{API}/blog/posts/{pid}/comments",
                           json={"content": "First!"}, headers=h)
         assert r.status_code == 200, r.text
-        cid = r.json()["id"]
+        public_comment = r.json()
+        cid = public_comment["id"]
         CREATED["blog_comment_ids"].append(cid)
 
-        # Admin list comments
+        # Public submission response must not disclose internal account identifiers.
+        assert "user_email" not in public_comment
+        assert "user_id" not in public_comment
+
+        # Public post detail must not disclose internal identifiers in its comment list.
+        detail = requests.get(f"{API}/blog/posts/{slug}")
+        assert detail.status_code == 200
+        visible = next(c for c in detail.json()["comments"] if c["id"] == cid)
+        assert "user_email" not in visible
+        assert "user_id" not in visible
+
+        # Admin list retains moderation identifiers while public responses omit them.
         r = requests.get(f"{API}/admin/blog/comments", headers=AUTH)
         assert r.status_code == 200
-        assert any(c["id"] == cid for c in r.json())
+        admin_comment = next(c for c in r.json() if c["id"] == cid)
+        assert admin_comment.get("user_id") == seeded_user["user_id"]
+        assert admin_comment.get("user_email", "").endswith("@flareonix.test")
 
         # Admin reply
         r = requests.put(f"{API}/admin/blog/comments/{cid}",
