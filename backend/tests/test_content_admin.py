@@ -502,7 +502,9 @@ class TestAITools:
 # ---------- CLEANUP ----------
 def test_zz_cleanup():
     """Final cleanup of any leftover test data."""
-    for eid in CREATED["event_ids"]:\n        requests.delete(f"{API}/admin/events/{eid}", headers=AUTH)\n    for pid in CREATED["blog_post_ids"]:
+    for eid in CREATED["event_ids"]:
+        requests.delete(f"{API}/admin/events/{eid}", headers=AUTH)
+    for pid in CREATED["blog_post_ids"]:
         requests.delete(f"{API}/admin/blog/posts/{pid}", headers=AUTH)
     for tid in CREATED["team_ids"]:
         requests.delete(f"{API}/admin/team/{tid}", headers=AUTH)
