@@ -17,7 +17,7 @@ import httpx
 MODELS = {
     "gemini-3.5-flash-lite": {
         "provider": "google",
-        "label": "Gemini 2.5 Flash-Lite",
+        "label": "Gemini 3.5 Flash-Lite",
         "hint": "Fast, cost-efficient generation",
     },
 }
@@ -212,7 +212,7 @@ def build_router(db, get_current_user):
         )
 
         def sse(payload: dict) -> str:
-            return f"data: {json.dumps(payload)}\\n\\n"
+            return f"data: {json.dumps(payload)}\n\n"
 
         async def events():
             parts = []
@@ -224,8 +224,8 @@ def build_router(db, get_current_user):
             try:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=15.0)) as client:
                     async with client.stream(
-                        "POST", endpoint, params={"key": api_key}, json=payload,
-                        headers={"Content-Type": "application/json"},
+                        "POST", endpoint, json=payload,
+                        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
                     ) as response:
                         if response.status_code >= 400:
                             detail = (await response.aread()).decode("utf-8", errors="replace")
