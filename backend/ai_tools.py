@@ -9,15 +9,19 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
+import httpx
 
 
-# Model IDs below are taken from the published Emergent SDK examples.
-# Keep the catalogue deliberately small and avoid advertising unverified/fictitious IDs.
+# Gemini Developer API model; free-tier quota and availability depend on the
+# Google AI Studio project and may change.
 MODELS = {
-    "gpt-4o-mini": {"provider": "openai", "label": "GPT-4o mini", "hint": "Lower-cost option for quick drafts"},
+    "gemini-3.5-flash-lite": {
+        "provider": "google",
+        "label": "Gemini 3.5 Flash-Lite",
+        "hint": "Fast, cost-efficient generation",
+    },
 }
-DEFAULT_MODEL = "gpt-4o-mini"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
 # Conservative launch guardrails. These cap request volume, not a guaranteed
 # currency spend; actual billing remains token/model dependent.
@@ -83,9 +87,9 @@ async def _reserve_quota(db, user_id: str):
 
 
 def _key() -> str:
-    k = os.environ.get("EMERGENT_LLM_KEY")
+    k = os.environ.get("GEMINI_API_KEY")
     if not k:
-        raise HTTPException(status_code=500, detail="LLM key not configured")
+        raise HTTPException(status_code=503, detail="AI provider is not configured")
     return k
 
 
@@ -202,25 +206,61 @@ def build_router(db, get_current_user):
         # Reserve quotas before contacting the paid model provider.
         await _reserve_quota(db, user["user_id"])
         session_id = f"ai_{user['user_id']}_{req.tool}_{uuid.uuid4().hex[:8]}"
-        chat = LlmChat(
-            api_key=api_key, session_id=session_id, system_message=cfg["system"],
-        ).with_model(model["provider"], req.model).with_params(max_tokens=MAX_OUTPUT_TOKENS)
+        endpoint = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{req.model}:streamGenerateContent?alt=sse"
+        )
 
         def sse(payload: dict) -> str:
             return f"data: {json.dumps(payload)}\n\n"
 
         async def events():
             parts = []
+            payload = {
+                "system_instruction": {"parts": [{"text": cfg["system"]}]},
+                "contents": [{"role": "user", "parts": [{"text": req.prompt}]}],
+                "generationConfig": {"maxOutputTokens": MAX_OUTPUT_TOKENS},
+            }
             try:
-                async for ev in chat.stream_message(UserMessage(text=req.prompt)):
-                    if isinstance(ev, TextDelta):
-                        parts.append(ev.content)
-                        yield sse({"type": "delta", "content": ev.content})
-                    elif isinstance(ev, StreamDone):
-                        break
+                async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=15.0)) as client:
+                    async with client.stream(
+                        "POST", endpoint, json=payload,
+                        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                    ) as response:
+                        if response.status_code >= 400:
+                            detail = (await response.aread()).decode("utf-8", errors="replace")
+                            logging.error(
+                                "Gemini API returned HTTP %s for user_id=%s tool=%s: %s",
+                                response.status_code, user["user_id"], req.tool, detail[:1200],
+                            )
+                            yield sse({"type": "error", "detail": "AI generation is temporarily unavailable. Please try again later."})
+                            return
+                        async for line in response.aiter_lines():
+                            if not line.startswith("data:"):
+                                continue
+                            raw = line[5:].strip()
+                            if not raw or raw == "[DONE]":
+                                continue
+                            try:
+                                chunk = json.loads(raw)
+                                text_parts = [
+                                    part.get("text", "")
+                                    for candidate in chunk.get("candidates", [])
+                                    for part in candidate.get("content", {}).get("parts", [])
+                                    if part.get("text")
+                                ]
+                            except (json.JSONDecodeError, AttributeError, TypeError):
+                                logging.warning("Ignoring malformed Gemini stream chunk")
+                                continue
+                            for text_part in text_parts:
+                                parts.append(text_part)
+                                yield sse({"type": "delta", "content": text_part})
             except Exception:
-                logging.exception("AI provider generation failed for user_id=%s tool=%s", user["user_id"], req.tool)
+                logging.exception("Gemini generation failed for user_id=%s tool=%s", user["user_id"], req.tool)
                 yield sse({"type": "error", "detail": "AI generation is temporarily unavailable. Please try again later."})
+                return
+            if not parts:
+                yield sse({"type": "error", "detail": "The AI provider returned an empty response. Please try again."})
                 return
             doc = GenerationDoc(
                 user_id=user["user_id"], user_email=user["email"], tool=req.tool,
