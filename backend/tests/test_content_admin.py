@@ -37,6 +37,8 @@ _db = MongoClient(MONGO_URL)[DB_NAME]
 CREATED = {
     "blog_post_ids": [],
     "blog_comment_ids": [],
+    "event_ids": [],
+    "event_comment_ids": [],
     "team_ids": [],
     "project_ids": [],
     "collab_ids": [],
@@ -200,13 +202,27 @@ class TestBlogFlow:
         r = requests.post(f"{API}/blog/posts/{pid}/comments",
                           json={"content": "First!"}, headers=h)
         assert r.status_code == 200, r.text
-        cid = r.json()["id"]
+        public_comment = r.json()
+        cid = public_comment["id"]
         CREATED["blog_comment_ids"].append(cid)
 
-        # Admin list comments
+        # Public submission response must not disclose internal account identifiers.
+        assert "user_email" not in public_comment
+        assert "user_id" not in public_comment
+
+        # Public post detail must not disclose internal identifiers in its comment list.
+        detail = requests.get(f"{API}/blog/posts/{slug}", headers=h)
+        assert detail.status_code == 200
+        visible = next(c for c in detail.json()["comments"] if c["id"] == cid)
+        assert "user_email" not in visible
+        assert "user_id" not in visible
+
+        # Admin list retains moderation identifiers while public responses omit them.
         r = requests.get(f"{API}/admin/blog/comments", headers=AUTH)
         assert r.status_code == 200
-        assert any(c["id"] == cid for c in r.json())
+        admin_comment = next(c for c in r.json() if c["id"] == cid)
+        assert admin_comment.get("user_id") == seeded_user["user_id"]
+        assert admin_comment.get("user_email", "").endswith("@flareonix.test")
 
         # Admin reply
         r = requests.put(f"{API}/admin/blog/comments/{cid}",
@@ -217,6 +233,55 @@ class TestBlogFlow:
         # Delete comment
         r = requests.delete(f"{API}/admin/blog/comments/{cid}", headers=AUTH)
         assert r.status_code == 200
+
+
+# ---------- EVENT COMMENTS PRIVACY ----------
+@pytest.mark.skipif(not RUN_ADMIN_INTEGRATION_TESTS or not ADMIN_EMAIL or not ADMIN_PASSWORD, reason="Set RUN_ADMIN_INTEGRATION_TESTS=1 and admin credentials to run against a dedicated test database")
+class TestEventCommentPrivacy:
+    def test_public_event_comment_privacy_and_admin_moderation(self, seeded_user):
+        payload = {
+            "title": f"TEST Event Privacy {uuid.uuid4().hex[:6]}",
+            "date": "20 December 2026",
+            "venue": "Test Venue",
+            "description": "Dedicated integration test event",
+            "capacity": 10,
+            "status": "upcoming",
+            "published": True,
+        }
+        created = requests.post(f"{API}/admin/events", json=payload, headers=AUTH)
+        assert created.status_code == 200, created.text
+        event = created.json()
+        event_id = event["id"]
+        event_key = event.get("slug") or event_id
+        CREATED["event_ids"].append(event_id)
+
+        user_headers = {"Authorization": f"Bearer {seeded_user['token']}"}
+        submitted = requests.post(
+            f"{API}/events/{event_key}/comments",
+            json={"content": "TEST public event comment"},
+            headers=user_headers,
+        )
+        assert submitted.status_code == 200, submitted.text
+        public_comment = submitted.json()
+        comment_id = public_comment["id"]
+        CREATED["event_comment_ids"].append(comment_id)
+        assert "user_email" not in public_comment
+        assert "user_id" not in public_comment
+
+        public_list = requests.get(f"{API}/events/{event_key}/comments")
+        assert public_list.status_code == 200
+        listed = next(c for c in public_list.json() if c["id"] == comment_id)
+        assert "user_email" not in listed
+        assert "user_id" not in listed
+
+        admin_list = requests.get(f"{API}/admin/events/{event_id}/comments", headers=AUTH)
+        assert admin_list.status_code == 200
+        moderated = next(c for c in admin_list.json() if c["id"] == comment_id)
+        assert moderated.get("user_id") == seeded_user["user_id"]
+        assert moderated.get("user_email", "").endswith("@flareonix.test")
+
+        removed = requests.delete(f"{API}/admin/events/comments/{comment_id}", headers=AUTH)
+        assert removed.status_code == 200
 
 
 # ---------- TEAM ----------
@@ -437,6 +502,8 @@ class TestAITools:
 # ---------- CLEANUP ----------
 def test_zz_cleanup():
     """Final cleanup of any leftover test data."""
+    for eid in CREATED["event_ids"]:
+        requests.delete(f"{API}/admin/events/{eid}", headers=AUTH)
     for pid in CREATED["blog_post_ids"]:
         requests.delete(f"{API}/admin/blog/posts/{pid}", headers=AUTH)
     for tid in CREATED["team_ids"]:
