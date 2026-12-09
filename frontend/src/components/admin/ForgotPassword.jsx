@@ -30,22 +30,27 @@ export const ForgotPassword = ({ onBack }) => {
         'error-callback': () => { setChallengeToken(''); setError('Human verification failed to load. Please retry.'); }
       });
     };
+    const handleScriptError = () => {
+      if (!cancelled) setError('Human verification could not load. Please try again.');
+    };
     let script = document.querySelector('script[data-flareonix-turnstile]');
     if (window.turnstile) renderWidget();
-    else if (script) script.addEventListener('load', renderWidget);
     else {
-      script = document.createElement('script');
-      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-      script.async = true;
-      script.defer = true;
-      script.dataset.flareonixTurnstile = 'true';
+      if (!script) {
+        script = document.createElement('script');
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true;
+        script.defer = true;
+        script.dataset.flareonixTurnstile = 'true';
+      }
       script.addEventListener('load', renderWidget);
-      script.addEventListener('error', () => setError('Human verification could not load. Please try again.'));
-      document.head.appendChild(script);
+      script.addEventListener('error', handleScriptError);
+      if (!script.isConnected) document.head.appendChild(script);
     }
     return () => {
       cancelled = true;
       if (script) script.removeEventListener('load', renderWidget);
+      if (script) script.removeEventListener('error', handleScriptError);
       if (widgetIdRef.current !== null && window.turnstile) {
         window.turnstile.remove(widgetIdRef.current);
         widgetIdRef.current = null;
@@ -59,6 +64,8 @@ export const ForgotPassword = ({ onBack }) => {
     setError('');
     try {
       const r = await axios.post(`${API}/admin/forgot-password`, { turnstile_token: challengeToken });
+      setChallengeToken('');
+      if (window.turnstile && widgetIdRef.current !== null) window.turnstile.reset(widgetIdRef.current);
       setSent(r.data);
     } catch (err) {
       setChallengeToken('');
