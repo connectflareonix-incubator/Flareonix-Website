@@ -5,6 +5,8 @@ import uuid
 import hashlib
 import secrets
 import logging
+import httpx
+from urllib.parse import urlsplit
 from datetime import datetime, timezone, timedelta
 from html import escape
 
@@ -23,6 +25,7 @@ ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
 ADMIN_RECOVERY_EMAIL = os.environ["ADMIN_RECOVERY_EMAIL"].strip().lower()
 JWT_SECRET = os.environ["JWT_SECRET"]
 PUBLIC_SITE_URL = os.environ["PUBLIC_SITE_URL"].rstrip("/")
+TURNSTILE_SECRET_KEY = os.environ.get("TURNSTILE_SECRET_KEY", "").strip()
 
 COOKIE = "admin_token"
 REAUTH_COOKIE = "admin_reauth"
@@ -87,6 +90,10 @@ class LoginInput(BaseModel):
 
 class ReauthInput(BaseModel):
     password: str = Field(..., min_length=1, max_length=200)
+
+
+class ForgotPasswordInput(BaseModel):
+    turnstile_token: str = Field(..., min_length=20, max_length=2048)
 
 
 class ResetInput(BaseModel):
@@ -277,7 +284,28 @@ def build_admin_auth(db):
         return {"success": True, "admin": await verify_admin(request)}
 
     @router.post("/forgot-password")
-    async def forgot_password(request: Request):
+    async def forgot_password(inp: ForgotPasswordInput, request: Request):
+        # Human verification protects the fixed recovery inbox from automated quota exhaustion.
+        if not TURNSTILE_SECRET_KEY:
+            logger.error("Admin password recovery is disabled: TURNSTILE_SECRET_KEY is not configured")
+            raise HTTPException(503, "Password recovery protection is not configured. Contact the site administrator.")
+        try:
+            async with httpx.AsyncClient(timeout=8) as client:
+                verify_response = await client.post(
+                    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+                    data={"secret": TURNSTILE_SECRET_KEY, "response": inp.turnstile_token},
+                )
+            verify_response.raise_for_status()
+            challenge = verify_response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Turnstile verification unavailable: %s", type(exc).__name__)
+            raise HTTPException(503, "Human verification is temporarily unavailable. Please try again.")
+        expected_host = (urlsplit(PUBLIC_SITE_URL).hostname or "").lower()
+        if (not challenge.get("success")
+                or (challenge.get("hostname") or "").lower() != expected_host
+                or challenge.get("action") != "admin_password_reset"):
+            await audit("reset_challenge_rejected", request)
+            raise HTTPException(403, "Human verification failed. Please try again.")
         hour_ago = (_now() - timedelta(hours=1)).isoformat()
         if await db.admin_reset_tokens.count_documents({"created_at": {"$gt": hour_ago}}) >= RESETS_PER_HOUR:
             await audit("reset_throttled", request)
