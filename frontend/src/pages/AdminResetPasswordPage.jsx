@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { API } from '@/config/constants';
@@ -7,9 +7,8 @@ import { apiError } from '@/components/admin/apiError';
 import { AuthCard, authInput, authButton, authButtonStyle } from '@/components/admin/AuthCard';
 
 export default function AdminResetPasswordPage() {
-  const [params] = useSearchParams();
   const nav = useNavigate();
-  const token = params.get('token') || '';
+  const token = window.sessionStorage.getItem('flareonix_admin_reset_token') || '';
   const [pwd, setPwd] = useState('');
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
@@ -22,6 +21,7 @@ export default function AdminResetPasswordPage() {
     setError('');
     try {
       await axios.post(`${API}/admin/reset-password`, { token, new_password: pwd });
+      window.sessionStorage.removeItem('flareonix_admin_reset_token');
       toast.success('Password updated. Sign in with your new password.');
       nav('/admin', { replace: true });
     } catch (err) {
