@@ -730,7 +730,8 @@ async def get_admin_dashboard(admin: str = Depends(verify_admin)):
         "total_clicks": await db.analytics_clicks.count_documents({})
     }
     
-    recent_users = await db.users.find({}, {"_id": 0}).sort("created_at", -1).to_list(10)
+    recent_user_projection = {"_id": 0, **{field: 1 for field in ADMIN_USER_FIELDS}}
+    recent_users = await db.users.find({}, recent_user_projection).sort("created_at", -1).to_list(10)
     recent_signups = await db.community_signups.find({}, {"_id": 0}).sort("created_at", -1).to_list(10)
     pending_reviews = await db.reviews.find({"status": "pending"}, {"_id": 0}).sort("created_at", -1).to_list(10)
     recent_messages = await db.contact_messages.find({}, {"_id": 0}).sort("created_at", -1).to_list(10)
