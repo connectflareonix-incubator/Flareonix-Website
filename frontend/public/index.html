@@ -48,11 +48,14 @@
         <meta name="referrer" content="no-referrer" />
         <script>
           // Consume admin reset tokens from the URL fragment before analytics scripts load.
-          if (window.location.pathname === "/admin/reset-password" && window.location.hash) {
-            var resetToken = new URLSearchParams(window.location.hash.slice(1)).get("token");
+          if (window.location.pathname === "/admin/reset-password") {
+            var resetParams = new URLSearchParams(window.location.hash.slice(1));
+            var resetToken = resetParams.get("token");
+            // Accept older emailed query-string links during the transition, then immediately scrub the URL.
+            if (!resetToken) resetToken = new URLSearchParams(window.location.search).get("token");
             if (resetToken) {
               window.sessionStorage.setItem("flareonix_admin_reset_token", resetToken);
-              window.history.replaceState(null, "", window.location.pathname + window.location.search);
+              window.history.replaceState(null, "", window.location.pathname);
             }
           }
         </script>
