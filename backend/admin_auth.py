@@ -424,18 +424,28 @@ def build_admin_auth(db):
                 503,
                 "We could not confirm the password update. Request a fresh reset link before trying again.",
             ) from exc
-        await db.login_attempts.delete_many({})
-        await db.admin_login_attempt_counters_v2.delete_many({})
+        # The credential update above is authoritative. Ancillary cleanup and
+        # notifications must not turn a completed password change into a false failure.
+        try:
+            await db.login_attempts.delete_many({})
+            await db.admin_login_attempt_counters_v2.delete_many({})
+        except Exception as exc:
+            logger.error("Admin password changed, but login lockout cleanup failed: %s",
+                         type(exc).__name__)
         response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         response.delete_cookie(REAUTH_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
-        await audit("password_reset", request)
+        try:
+            await audit("password_reset", request)
+        except Exception as exc:
+            logger.error("Admin password changed, but audit logging failed: %s",
+                         type(exc).__name__)
         notice = ("<p>The Flareonix admin password was just changed using a reset link, and all admin "
                   "sessions were signed out.</p><p>If this was not you, request a new reset link straight away.</p>")
         try:
             await send_email(to=ADMIN_RECOVERY_EMAIL, subject="Your Flareonix admin password was changed",
                              html=_email_shell(notice))
-        except HTTPException:
-            logger.warning("Password-changed notice could not be emailed")
+        except Exception as exc:
+            logger.warning("Password-changed notice could not be emailed: %s", type(exc).__name__)
         return {"success": True}
 
     return router, verify_admin, verify_admin_reauth
