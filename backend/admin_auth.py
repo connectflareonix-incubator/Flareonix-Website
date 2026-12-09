@@ -402,6 +402,9 @@ def build_admin_auth(db):
         )
         if not rec:
             raise HTTPException(400, "This reset link is invalid, already used or expired. Request a new one.")
+        # Revoke every outstanding reset link before changing the password. If the
+        # credential update then fails, no older link remains usable as a fallback.
+        await db.admin_reset_tokens.update_many({"used": False}, {"$set": {"used": True}})
         try:
             result = await db.admin_credentials.update_one(
                 {"email": ADMIN_EMAIL},
@@ -421,7 +424,6 @@ def build_admin_auth(db):
                 503,
                 "We could not confirm the password update. Request a fresh reset link before trying again.",
             ) from exc
-        await db.admin_reset_tokens.update_many({"used": False}, {"$set": {"used": True}})
         await db.login_attempts.delete_many({})
         await db.admin_login_attempt_counters_v2.delete_many({})
         response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="lax")
