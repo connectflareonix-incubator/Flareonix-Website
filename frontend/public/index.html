@@ -51,7 +51,7 @@
           if (window.location.pathname === "/admin/reset-password" && window.location.hash) {
             var resetToken = new URLSearchParams(window.location.hash.slice(1)).get("token");
             if (resetToken) {
-              window.__FLAREONIX_ADMIN_RESET_TOKEN__ = resetToken;
+              window.sessionStorage.setItem("flareonix_admin_reset_token", resetToken);
               window.history.replaceState(null, "", window.location.pathname + window.location.search);
             }
           }
