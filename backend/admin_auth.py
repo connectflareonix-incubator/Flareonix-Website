@@ -306,7 +306,6 @@ def build_admin_auth(db):
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("Turnstile verification unavailable: %s", type(exc).__name__)
             raise HTTPException(503, "Human verification is temporarily unavailable. Please try again.")
-        expected_host = (urlsplit(PUBLIC_SITE_URL).hostname or "").lower()
         if not valid_turnstile_result(challenge, TURNSTILE_ALLOWED_HOSTNAMES):
             await audit("reset_challenge_rejected", request)
             raise HTTPException(403, "Human verification failed. Please try again.")
