@@ -394,7 +394,13 @@ def build_admin_auth(db):
             except Exception:
                 logger.warning("Could not record admin reset delivery failure")
             raise
-        await audit("reset_requested", request)
+        try:
+            await audit("reset_requested", request)
+        except Exception as exc:
+            # Email delivery is already complete; an audit outage must not
+            # misreport the recovery request as undelivered.
+            logger.error("Admin reset email sent, but request audit failed: %s",
+                         type(exc).__name__)
         return {"success": True, "sent_to": _mask(ADMIN_RECOVERY_EMAIL), "expires_minutes": RESET_MINUTES}
 
     @router.post("/reset-password")
