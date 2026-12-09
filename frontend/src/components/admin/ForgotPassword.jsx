@@ -36,16 +36,35 @@ export const ForgotPassword = ({ onBack }) => {
     let script = document.querySelector('script[data-flareonix-turnstile]');
     if (window.turnstile) renderWidget();
     else {
+      if (script?.dataset.flareonixState === 'failed') {
+        script.remove();
+        script = null;
+      }
       if (!script) {
         script = document.createElement('script');
         script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
         script.async = true;
         script.defer = true;
         script.dataset.flareonixTurnstile = 'true';
+        script.dataset.flareonixState = 'loading';
       }
-      script.addEventListener('load', renderWidget);
-      script.addEventListener('error', handleScriptError);
-      if (!script.isConnected) document.head.appendChild(script);
+      // Keep lifecycle markers even if this component unmounts while the script is loading.
+      if (script.dataset.flareonixLifecycleObserved !== 'true') {
+        script.dataset.flareonixLifecycleObserved = 'true';
+        script.addEventListener('load', () => {
+          script.dataset.flareonixState = 'loaded';
+        }, { once: true });
+        script.addEventListener('error', () => {
+          script.dataset.flareonixState = 'failed';
+        }, { once: true });
+      }
+      if (script.dataset.flareonixState === 'loaded') {
+        handleScriptError();
+      } else {
+        script.addEventListener('load', renderWidget);
+        script.addEventListener('error', handleScriptError);
+        if (!script.isConnected) document.head.appendChild(script);
+      }
     }
     return () => {
       cancelled = true;
