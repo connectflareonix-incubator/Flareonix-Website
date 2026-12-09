@@ -402,11 +402,25 @@ def build_admin_auth(db):
         )
         if not rec:
             raise HTTPException(400, "This reset link is invalid, already used or expired. Request a new one.")
-        await db.admin_credentials.update_one(
-            {"email": ADMIN_EMAIL},
-            {"$set": {"password_hash": _hash(pw), "updated_at": _now().isoformat(), "updated_via": "reset_link"},
-             "$inc": {"token_version": 1}},
-        )
+        try:
+            result = await db.admin_credentials.update_one(
+                {"email": ADMIN_EMAIL},
+                {"$set": {"password_hash": _hash(pw), "updated_at": _now().isoformat(), "updated_via": "reset_link"},
+                 "$inc": {"token_version": 1}},
+            )
+            if result.matched_count != 1:
+                logger.error("Admin password reset could not find the configured admin credential record")
+                raise HTTPException(503, "Password reset could not be completed. Request a new reset link and try again.")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            # The reset token remains consumed. Never reactivate it after an ambiguous
+            # database failure because the password update may have committed.
+            logger.error("Admin password reset update failed: %s", type(exc).__name__)
+            raise HTTPException(
+                503,
+                "We could not confirm the password update. Request a fresh reset link before trying again.",
+            ) from exc
         await db.admin_reset_tokens.update_many({"used": False}, {"$set": {"used": True}})
         await db.login_attempts.delete_many({})
         await db.admin_login_attempt_counters_v2.delete_many({})
