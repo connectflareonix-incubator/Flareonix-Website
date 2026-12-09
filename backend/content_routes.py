@@ -413,7 +413,11 @@ def build_content_router(db, verify_admin, get_current_user):
 
     @router.get("/admin/users")
     async def admin_list_users(_: str = Depends(verify_admin)):
-        users = await db.users.find({}, {"_id": 0}).sort("created_at", -1).to_list(2000)
+        users = await db.users.find(
+            {},
+            {"_id": 0, "user_id": 1, "email": 1, "name": 1, "picture": 1,
+             "role": 1, "created_at": 1, "is_banned": 1},
+        ).sort("created_at", -1).to_list(2000)
         return users
 
     @router.put("/admin/users/{uid}")
@@ -426,7 +430,11 @@ def build_content_router(db, verify_admin, get_current_user):
             await db.users.update_one({"user_id": uid}, {"$set": update})
             if update.get("is_banned"):
                 await db.user_sessions.delete_many({"user_id": uid})
-        return await db.users.find_one({"user_id": uid}, {"_id": 0})
+        return await db.users.find_one(
+            {"user_id": uid},
+            {"_id": 0, "user_id": 1, "email": 1, "name": 1, "picture": 1,
+             "role": 1, "created_at": 1, "is_banned": 1},
+        )
 
     # ============ DASHBOARD METRICS ============
 
