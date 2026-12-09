@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { API } from '@/config/constants';
@@ -7,7 +7,6 @@ import { apiError } from '@/components/admin/apiError';
 import { AuthCard, authInput, authButton, authButtonStyle } from '@/components/admin/AuthCard';
 
 export default function AdminResetPasswordPage() {
-  const [params] = useSearchParams();
   const nav = useNavigate();
   const token = window.sessionStorage.getItem('flareonix_admin_reset_token') || '';
   const [pwd, setPwd] = useState('');
