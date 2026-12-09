@@ -356,9 +356,17 @@ def build_admin_auth(db):
         if not await _reserve_reset_quota():
             await audit("reset_throttled", request)
             raise HTTPException(429, "Reset links were sent recently. Check the recovery inbox or try again in an hour.")
+        credential = await db.admin_credentials.find_one(
+            {"email": ADMIN_EMAIL}, {"_id": 0, "token_version": 1}
+        )
+        if not credential:
+            logger.error("Admin password recovery has no configured credential record")
+            raise HTTPException(503, "Password recovery is temporarily unavailable. Contact the site administrator.")
+        reset_version = credential.get("token_version", 1)
         raw = secrets.token_urlsafe(32)
         await db.admin_reset_tokens.insert_one({
-            "token_hash": _sha(raw), "used": False, "created_at": _now().isoformat(),
+            "token_hash": _sha(raw), "used": False, "token_version": reset_version,
+            "created_at": _now().isoformat(),
             "expires_at": _now() + timedelta(minutes=RESET_MINUTES),
         })
         link = f"{PUBLIC_SITE_URL}/admin/reset-password#token={raw}"
@@ -406,14 +414,22 @@ def build_admin_auth(db):
         # credential update then fails, no older link remains usable as a fallback.
         await db.admin_reset_tokens.update_many({"used": False}, {"$set": {"used": True}})
         try:
+            expected_version = rec.get("token_version", 1)
+            version_filter = {"email": ADMIN_EMAIL, "token_version": expected_version}
+            # Support legacy credential documents that predate token_version.
+            if expected_version == 1:
+                version_filter = {
+                    "email": ADMIN_EMAIL,
+                    "$or": [{"token_version": 1}, {"token_version": {"$exists": False}}],
+                }
             result = await db.admin_credentials.update_one(
-                {"email": ADMIN_EMAIL},
+                version_filter,
                 {"$set": {"password_hash": _hash(pw), "updated_at": _now().isoformat(), "updated_via": "reset_link"},
                  "$inc": {"token_version": 1}},
             )
             if result.matched_count != 1:
-                logger.error("Admin password reset could not find the configured admin credential record")
-                raise HTTPException(503, "Password reset could not be completed. Request a new reset link and try again.")
+                logger.warning("Admin password reset token was superseded by another credential change")
+                raise HTTPException(400, "This reset link has been superseded. Request a new one.")
         except HTTPException:
             raise
         except Exception as exc:
