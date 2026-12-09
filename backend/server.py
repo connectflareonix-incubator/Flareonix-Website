@@ -36,6 +36,15 @@ from admin_auth import build_admin_auth, ensure_admin_credentials  # noqa: E402
 admin_auth_router, verify_admin, verify_admin_reauth = build_admin_auth(db)
 
 
+PUBLIC_USER_FIELDS = ("user_id", "email", "name", "picture", "role", "created_at")
+ADMIN_USER_FIELDS = PUBLIC_USER_FIELDS + ("is_banned",)
+
+
+def _user_view(user: dict, fields=PUBLIC_USER_FIELDS) -> dict:
+    """Return only explicitly approved user fields; never serialize raw MongoDB documents."""
+    return {field: user[field] for field in fields if field in user}
+
+
 async def get_current_user(request: Request):
     """Get current user from session token"""
     session_token = request.cookies.get("session_token")
@@ -69,7 +78,7 @@ async def get_current_user(request: Request):
     if user.get("is_banned"):
         raise HTTPException(status_code=403, detail="This account has been suspended")
     
-    return user
+    return _user_view(user)
 
 
 # ==================== MODELS ====================
@@ -296,7 +305,7 @@ async def exchange_session(request: Request, response: Response):
     )
     
     user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
-    return user
+    return _user_view(user)
 
 
 @api_router.post("/auth/google/callback")
@@ -400,7 +409,7 @@ async def google_callback(request: Request, response: Response):
         secure=True, samesite="none", path="/",
         max_age=SESSION_DURATION_DAYS * 24 * 60 * 60)
     user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
-    return user
+    return _user_view(user)
     
 
 @api_router.get("/auth/me")
@@ -738,7 +747,8 @@ async def get_admin_dashboard(admin: str = Depends(verify_admin)):
 @api_router.get("/admin/users")
 async def get_all_users(admin: str = Depends(verify_admin)):
     """Get all users (admin only)"""
-    users = await db.users.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    projection = {"_id": 0, **{field: 1 for field in ADMIN_USER_FIELDS}}
+    users = await db.users.find({}, projection).sort("created_at", -1).to_list(1000)
     return users
 
 
@@ -770,7 +780,8 @@ async def delete_signup(signup_id: str, admin: str = Depends(verify_admin)):
 async def export_data(data_type: str, admin: str = Depends(verify_admin)):
     """Export data as JSON (admin only)"""
     if data_type == "users":
-        data = await db.users.find({}, {"_id": 0}).to_list(10000)
+        projection = {"_id": 0, **{field: 1 for field in ADMIN_USER_FIELDS}}
+        data = await db.users.find({}, projection).to_list(10000)
     elif data_type == "signups":
         data = await db.community_signups.find({}, {"_id": 0}).to_list(10000)
     elif data_type == "reviews":
