@@ -295,8 +295,23 @@ def build_admin_auth(db):
             f"<p>This link works once and expires in {RESET_MINUTES} minutes. If you did not ask for this, "
             "ignore this email and the current password keeps working.</p>"
         )
-        await send_email(to=ADMIN_RECOVERY_EMAIL, subject="Reset your Flareonix admin password",
-                         html=_email_shell(body))
+        try:
+            await send_email(to=ADMIN_RECOVERY_EMAIL, subject="Reset your Flareonix admin password",
+                             html=_email_shell(body))
+        except Exception as exc:
+            # Do not leave a usable reset token behind when delivery fails.
+            try:
+                await db.admin_reset_tokens.delete_one({
+                    "token_hash": _sha(raw), "used": False,
+                })
+            except Exception as cleanup_exc:
+                logger.error("Could not clean up undelivered admin reset token: %s",
+                             type(cleanup_exc).__name__)
+            try:
+                await audit("reset_delivery_failed", request, type(exc).__name__)
+            except Exception:
+                logger.warning("Could not record admin reset delivery failure")
+            raise
         await audit("reset_requested", request)
         return {"success": True, "sent_to": _mask(ADMIN_RECOVERY_EMAIL), "expires_minutes": RESET_MINUTES}
 
