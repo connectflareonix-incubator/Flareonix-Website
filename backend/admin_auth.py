@@ -13,6 +13,7 @@ from html import escape
 import bcrypt
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, Field
 
@@ -111,6 +112,7 @@ async def ensure_admin_credentials(db):
     """Seed the admin hash. Changing ADMIN_PASSWORD in the hosting settings makes it the new password."""
     await db.login_attempts.create_index("identifier")
     await db.admin_reset_tokens.create_index("expires_at", expireAfterSeconds=0)
+    await db.admin_reset_rate_limits.create_index("expires_at", expireAfterSeconds=0)
     await db.admin_reset_tokens.create_index("token_hash")
     await db.admin_reauth_tokens.create_index("jti", unique=True)
     await db.admin_reauth_tokens.create_index("expires_at", expireAfterSeconds=0)
@@ -149,6 +151,37 @@ def build_admin_auth(db):
         if claims.get("type") != "admin" or not doc or doc.get("token_version") != claims.get("ver"):
             raise HTTPException(401, EXPIRED)
         return claims["sub"]
+
+    async def _reserve_reset_quota() -> bool:
+        """Atomically reserve one of three reset requests in a one-hour window."""
+        now = _now()
+        window_end = now + timedelta(hours=1)
+        window_expired = {
+            "$lte": [
+                {"$ifNull": ["$expires_at", datetime(1970, 1, 1, tzinfo=timezone.utc)]},
+                now,
+            ]
+        }
+        pipeline = [{"$set": {
+            "count": {
+                "$cond": [window_expired, 1, {"$add": [{"$ifNull": ["$count", 0]}, 1]}]
+            },
+            "expires_at": {"$cond": [window_expired, window_end, "$expires_at"]},
+            "updated_at": now,
+        }}]
+        counters = db.admin_reset_rate_limits
+        try:
+            doc = await counters.find_one_and_update(
+                {"_id": ADMIN_EMAIL}, pipeline, upsert=True,
+                return_document=ReturnDocument.AFTER,
+            )
+        except DuplicateKeyError:
+            # Concurrent first requests can race to create the fixed-window record.
+            doc = await counters.find_one_and_update(
+                {"_id": ADMIN_EMAIL}, pipeline, upsert=False,
+                return_document=ReturnDocument.AFTER,
+            )
+        return bool(doc and int(doc.get("count", 0)) <= RESETS_PER_HOUR)
 
     async def _locked(ident: str) -> bool:
         now = _now().isoformat()
@@ -309,8 +342,7 @@ def build_admin_auth(db):
         if not valid_turnstile_result(challenge, TURNSTILE_ALLOWED_HOSTNAMES):
             await audit("reset_challenge_rejected", request)
             raise HTTPException(403, "Human verification failed. Please try again.")
-        hour_ago = (_now() - timedelta(hours=1)).isoformat()
-        if await db.admin_reset_tokens.count_documents({"created_at": {"$gt": hour_ago}}) >= RESETS_PER_HOUR:
+        if not await _reserve_reset_quota():
             await audit("reset_throttled", request)
             raise HTTPException(429, "Reset links were sent recently. Check the recovery inbox or try again in an hour.")
         raw = secrets.token_urlsafe(32)
