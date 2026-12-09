@@ -8,7 +8,7 @@ import { AuthCard, authInput, authButton, authButtonStyle } from '@/components/a
 
 export default function AdminResetPasswordPage() {
   const nav = useNavigate();
-  const token = window.sessionStorage.getItem('flareonix_admin_reset_token') || '';
+  const [token, setToken] = useState(() => window.sessionStorage.getItem('flareonix_admin_reset_token') || '');
   const [pwd, setPwd] = useState('');
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
@@ -25,6 +25,12 @@ export default function AdminResetPasswordPage() {
       toast.success('Password updated. Sign in with your new password.');
       nav('/admin', { replace: true });
     } catch (err) {
+      // A conflict means the token is spent or superseded. A server error may
+      // also follow token consumption, so discard it and require a fresh link.
+      if (err.response && (err.response.status === 409 || err.response.status >= 500)) {
+        window.sessionStorage.removeItem('flareonix_admin_reset_token');
+        setToken('');
+      }
       setError(apiError(err, 'Could not reset the password.'));
     }
     setLoading(false);
