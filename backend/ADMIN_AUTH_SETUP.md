@@ -15,6 +15,7 @@ The admin authentication implementation requires these Render/backend environmen
 | `EMAIL_FROM_EMAIL` | Verified-domain sender address; staging default is `security@flareonix.in` |
 | `EMAIL_REPLY_TO` | Optional monitored reply-to address; omit until one is configured |
 | `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile secret used to verify admin password-recovery challenges; required for the recovery endpoint to operate |
+| `TURNSTILE_ALLOWED_HOSTNAMES` | Comma-separated exact hostnames allowed by the backend Turnstile verifier; defaults to the hostname in `PUBLIC_SITE_URL`. Include the staging preview hostname only in staging configuration. |
 
 Existing backend settings `MONGO_URL` and `DB_NAME` are also required. The frontend build also needs `REACT_APP_TURNSTILE_SITE_KEY` in Vercel Preview for the hardening branch; it is a public site key, not a secret. Configure the matching secret key only in the staging backend service.
 
@@ -32,7 +33,7 @@ Existing backend settings `MONGO_URL` and `DB_NAME` are also required. The front
 - Admin sessions are JWTs with an eight-hour expiry.
 - Passwords are stored as bcrypt hashes in MongoDB.
 - Five failed attempts from one IP/email pair trigger a 15-minute lockout.
-- Password reset requests require a Cloudflare Turnstile challenge; the backend verifies the token with Cloudflare and checks the expected hostname and action. Missing secret configuration or verification-service failure fails closed and returns a temporary-unavailable response.
+- Password reset requests require a Cloudflare Turnstile challenge; the backend verifies the token with Cloudflare and checks an explicit hostname allowlist and the action. The allowlist defaults to the hostname in `PUBLIC_SITE_URL`; set it to the exact staging preview hostname when testing preview frontends. Missing secret configuration or verification-service failure fails closed and returns a temporary-unavailable response.
 - Password reset links are single-use and expire after 30 minutes.
 - Password reset invalidates all previously issued admin sessions.
 - Logout revokes the active admin token and clears the HttpOnly cookie.
