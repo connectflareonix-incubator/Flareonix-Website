@@ -34,6 +34,7 @@ Existing backend settings `MONGO_URL` and `DB_NAME` are also required. The front
 - Passwords are stored as bcrypt hashes in MongoDB.
 - Five failed attempts from one IP/email pair trigger a 15-minute lockout.
 - Password reset requests require a Cloudflare Turnstile challenge; the backend verifies the token with Cloudflare and checks an explicit hostname allowlist and the action. The allowlist defaults to the hostname in `PUBLIC_SITE_URL`; set it to the exact staging preview hostname when testing preview frontends. Missing secret configuration or verification-service failure fails closed and returns a temporary-unavailable response.
+- Password reset requests are limited to three per rolling 60-minute window using an atomic MongoDB counter. The counter is independent of reset-token expiry and is safe under concurrent requests.
 - Password reset links are single-use and expire after 30 minutes.
 - Password reset invalidates all previously issued admin sessions.
 - Logout revokes the active admin token and clears the HttpOnly cookie.
