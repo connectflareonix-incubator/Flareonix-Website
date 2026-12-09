@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional
 import uuid
 from datetime import datetime, timezone, timedelta
+from urllib.parse import urlsplit
 
 
 ROOT_DIR = Path(__file__).parent
@@ -310,7 +311,25 @@ async def google_callback(request: Request, response: Response):
         raise HTTPException(status_code=400, detail="code required")
     if not isinstance(code_verifier, str) or not (43 <= len(code_verifier) <= 128):
         raise HTTPException(status_code=400, detail="Valid PKCE code_verifier required")
-    if not isinstance(redirect_uri, str) or not redirect_uri.startswith("https://") or not redirect_uri.endswith("/auth/callback"):
+    try:
+        parsed_redirect = urlsplit(redirect_uri) if isinstance(redirect_uri, str) else None
+        redirect_origin = (
+            f"{parsed_redirect.scheme}://{parsed_redirect.netloc}".rstrip("/")
+            if parsed_redirect else ""
+        )
+    except ValueError:
+        parsed_redirect = None
+        redirect_origin = ""
+    if (
+        not parsed_redirect
+        or parsed_redirect.scheme != "https"
+        or parsed_redirect.path != "/auth/callback"
+        or parsed_redirect.query
+        or parsed_redirect.fragment
+        or parsed_redirect.username
+        or parsed_redirect.password
+        or redirect_origin not in cors_origins
+    ):
         raise HTTPException(status_code=400, detail="Invalid OAuth redirect URI")
 
     async with httpx.AsyncClient(timeout=20) as client:
