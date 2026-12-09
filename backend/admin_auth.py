@@ -17,6 +17,7 @@ from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, Field
 
 from email_service import send_email
+from turnstile import valid_turnstile_result
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,11 @@ ADMIN_RECOVERY_EMAIL = os.environ["ADMIN_RECOVERY_EMAIL"].strip().lower()
 JWT_SECRET = os.environ["JWT_SECRET"]
 PUBLIC_SITE_URL = os.environ["PUBLIC_SITE_URL"].rstrip("/")
 TURNSTILE_SECRET_KEY = os.environ.get("TURNSTILE_SECRET_KEY", "").strip()
+TURNSTILE_ALLOWED_HOSTNAMES = {
+    host.strip().lower().rstrip(".")
+    for host in os.environ.get("TURNSTILE_ALLOWED_HOSTNAMES", urlsplit(PUBLIC_SITE_URL).hostname or "").split(",")
+    if host.strip()
+}
 
 COOKIE = "admin_token"
 REAUTH_COOKIE = "admin_reauth"
@@ -301,9 +307,7 @@ def build_admin_auth(db):
             logger.warning("Turnstile verification unavailable: %s", type(exc).__name__)
             raise HTTPException(503, "Human verification is temporarily unavailable. Please try again.")
         expected_host = (urlsplit(PUBLIC_SITE_URL).hostname or "").lower()
-        if (not challenge.get("success")
-                or (challenge.get("hostname") or "").lower() != expected_host
-                or challenge.get("action") != "admin_password_reset"):
+        if not valid_turnstile_result(challenge, TURNSTILE_ALLOWED_HOSTNAMES):
             await audit("reset_challenge_rejected", request)
             raise HTTPException(403, "Human verification failed. Please try again.")
         hour_ago = (_now() - timedelta(hours=1)).isoformat()
