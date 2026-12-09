@@ -45,6 +45,17 @@
         Learn how to configure a non-root public URL by running `npm run build`.
         -->
         <title>Flareonix — Rise. Ignite. Conquer. | Youth Startup Incubator India</title>
+        <meta name="referrer" content="no-referrer" />
+        <script>
+          // Consume admin reset tokens from the URL fragment before analytics scripts load.
+          if (window.location.pathname === "/admin/reset-password" && window.location.hash) {
+            var resetToken = new URLSearchParams(window.location.hash.slice(1)).get("token");
+            if (resetToken) {
+              window.__FLAREONIX_ADMIN_RESET_TOKEN__ = resetToken;
+              window.history.replaceState(null, "", window.location.pathname + window.location.search);
+            }
+          }
+        </script>
 
                 <!-- Google tag (gtag.js) -->
         <script async src="https://www.googletagmanager.com/gtag/js?id=G-JMX7SQEW5K"></script>
