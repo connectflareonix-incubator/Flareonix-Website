@@ -153,22 +153,33 @@ def build_admin_auth(db):
         return claims["sub"]
 
     async def _reserve_reset_quota() -> bool:
-        """Atomically reserve one of three reset requests in a one-hour window."""
+        """Atomically reserve one of three reset requests in a rolling hour."""
         now = _now()
+        cutoff = now - timedelta(hours=1)
         window_end = now + timedelta(hours=1)
-        window_expired = {
-            "$lte": [
-                {"$ifNull": ["$expires_at", datetime(1970, 1, 1, tzinfo=timezone.utc)]},
-                now,
-            ]
-        }
-        pipeline = [{"$set": {
-            "count": {
-                "$cond": [window_expired, 1, {"$add": [{"$ifNull": ["$count", 0]}, 1]}]
-            },
-            "expires_at": {"$cond": [window_expired, window_end, "$expires_at"]},
-            "updated_at": now,
-        }}]
+        pipeline = [
+            {"$set": {
+                "requests": {
+                    "$filter": {
+                        "input": {"$ifNull": ["$requests", []]},
+                        "as": "request_time",
+                        "cond": {"$gt": ["$$request_time", cutoff]},
+                    }
+                },
+                "expires_at": window_end,
+                "updated_at": now,
+            }},
+            {"$set": {
+                "allowed": {"$lt": [{"$size": "$requests"}, RESETS_PER_HOUR]},
+                "requests": {
+                    "$cond": [
+                        {"$lt": [{"$size": "$requests"}, RESETS_PER_HOUR]},
+                        {"$concatArrays": ["$requests", [now]]},
+                        "$requests",
+                    ]
+                },
+            }},
+        ]
         counters = db.admin_reset_rate_limits
         try:
             doc = await counters.find_one_and_update(
@@ -176,12 +187,12 @@ def build_admin_auth(db):
                 return_document=ReturnDocument.AFTER,
             )
         except DuplicateKeyError:
-            # Concurrent first requests can race to create the fixed-window record.
+            # Concurrent first requests can race to create the fixed-key record.
             doc = await counters.find_one_and_update(
                 {"_id": ADMIN_EMAIL}, pipeline, upsert=False,
                 return_document=ReturnDocument.AFTER,
             )
-        return bool(doc and int(doc.get("count", 0)) <= RESETS_PER_HOUR)
+        return bool(doc and doc.get("allowed") is True)
 
     async def _locked(ident: str) -> bool:
         now = _now().isoformat()
