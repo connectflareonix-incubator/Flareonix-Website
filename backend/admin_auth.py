@@ -253,7 +253,7 @@ def build_admin_auth(db):
             "token_hash": _sha(raw), "used": False, "created_at": _now().isoformat(),
             "expires_at": _now() + timedelta(minutes=RESET_MINUTES),
         })
-        link = f"{PUBLIC_SITE_URL}/admin/reset-password?token={raw}"
+        link = f"{PUBLIC_SITE_URL}/admin/reset-password#token={raw}"
         body = (
             "<p>Someone asked to reset the Flareonix admin password.</p>"
             f'<p><a href="{escape(link)}" style="display:inline-block;background:#FF6B00;color:#ffffff;'
