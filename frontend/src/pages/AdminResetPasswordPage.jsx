@@ -9,7 +9,7 @@ import { AuthCard, authInput, authButton, authButtonStyle } from '@/components/a
 export default function AdminResetPasswordPage() {
   const [params] = useSearchParams();
   const nav = useNavigate();
-  const token = params.get('token') || '';
+  const token = params.get('token') || window.__FLAREONIX_ADMIN_RESET_TOKEN__ || '';
   const [pwd, setPwd] = useState('');
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
