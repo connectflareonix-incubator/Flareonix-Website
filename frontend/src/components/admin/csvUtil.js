@@ -10,11 +10,11 @@ export function escapeCSVCell(value) {
   if (typeof value === 'object') value = JSON.stringify(value);
 
   let text = String(value);
-  if (/^[\\s\\uFEFF]*[=+\\-@]/u.test(text)) {
+  if (/^[\s\uFEFF]*[=+\-@]/u.test(text)) {
     text = "'" + text;
   }
 
-  if (/[",\\r\\n]/.test(text)) {
+  if (/[",\r\n]/.test(text)) {
     return '"' + text.replace(/"/g, '""') + '"';
   }
   return text;
@@ -22,7 +22,7 @@ export function escapeCSVCell(value) {
 
 export function downloadCSV(rows, filename = 'export.csv') {
   if (!rows || rows.length === 0) {
-    const blob = new Blob(['\\uFEFF' + 'No data\\n'], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob(['\uFEFF' + 'No data\n'], { type: 'text/csv;charset=utf-8' });
     triggerDownload(blob, filename);
     return;
   }
@@ -32,7 +32,7 @@ export function downloadCSV(rows, filename = 'export.csv') {
   }, new Set()));
   const lines = [keys.map(escapeCSVCell).join(',')];
   rows.forEach((row) => lines.push(keys.map((key) => escapeCSVCell(row[key])).join(',')));
-  const blob = new Blob(['\\uFEFF' + lines.join('\\n')], { type: 'text/csv;charset=utf-8' });
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
   triggerDownload(blob, filename);
 }
 
