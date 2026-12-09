@@ -415,10 +415,10 @@ class TestWebhooks:
         original_active = wh.get("is_active", False)
 
         r = requests.put(f"{API}/admin/webhooks/{wh['id']}",
-                         json={"url": "https://example.com/test", "is_active": False},
+                         json={"url": "https://hooks.zapier.com/hooks/catch/test/test/", "is_active": False},
                          headers=AUTH)
         assert r.status_code == 200
-        assert r.json()["url"] == "https://example.com/test"
+        assert r.json()["url"] == "https://hooks.zapier.com/hooks/catch/test/test/"
         # Restore
         requests.put(f"{API}/admin/webhooks/{wh['id']}",
                      json={"url": original_url, "is_active": original_active},
