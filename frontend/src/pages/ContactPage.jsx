@@ -43,7 +43,12 @@ const ContactPage = () => {
     await trackClick('submit-contact', 'Submit Contact Form', '/contact');
 
     try {
-      await axios.post(`${API}/contact`, formData);
+      await axios.post(`${API}/contact/submit`, {
+        name: formData.name.trim(),
+        email: formData.email.trim(),
+        inquiry_type: formData.subject.trim(),
+        message: formData.message.trim()
+      });
       setIsSuccess(true);
       toast.success('Message sent successfully!');
     } catch (error) {
