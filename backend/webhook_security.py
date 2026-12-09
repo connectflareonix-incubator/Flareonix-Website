@@ -28,9 +28,16 @@ def is_allowed_zapier_webhook_url(value: object) -> bool:
             return False
         if parsed.fragment:
             return False
-        if not parsed.path.startswith("/hooks/catch/"):
-            return False
-        if parsed.path == "/hooks/catch/" or parsed.path.endswith("/"):
+        path_parts = parsed.path.split("/")
+        if (
+            len(path_parts) not in (5, 6)
+            or path_parts[0] != ""
+            or path_parts[1] != "hooks"
+            or path_parts[2] != "catch"
+            or not path_parts[3]
+            or not path_parts[4]
+            or (len(path_parts) == 6 and path_parts[5] != "")
+        ):
             return False
         return True
     except (ValueError, UnicodeError):
