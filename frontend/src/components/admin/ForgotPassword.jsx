@@ -77,10 +77,12 @@ export const ForgotPassword = ({ onBack }) => {
           <p className="text-white/50 text-xs">It works once and expires in {sent.expires_minutes} minutes.</p>
         </div>
       ) : (
-        <div ref={challengeRef} className="flex justify-center" data-testid="admin-forgot-turnstile" />
-        <button type="button" onClick={send} disabled={loading || !challengeToken} className={authButton} style={authButtonStyle} data-testid="admin-forgot-send">
-          {loading ? 'Sending…' : 'Email me a reset link'}
-        </button>
+        <>
+          <div ref={challengeRef} className="flex justify-center" data-testid="admin-forgot-turnstile" />
+          <button type="button" onClick={send} disabled={loading || !challengeToken} className={authButton} style={authButtonStyle} data-testid="admin-forgot-send">
+            {loading ? 'Sending…' : 'Email me a reset link'}
+          </button>
+        </>
       )}
       {error && <p className="text-red-400 text-xs text-center" data-testid="admin-forgot-error">{error}</p>}
       <button type="button" onClick={onBack} className="block mx-auto text-xs text-white/50 hover:text-white" data-testid="admin-forgot-back">
