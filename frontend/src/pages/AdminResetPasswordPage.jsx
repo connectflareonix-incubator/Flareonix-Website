@@ -22,6 +22,7 @@ export default function AdminResetPasswordPage() {
     setError('');
     try {
       await axios.post(`${API}/admin/reset-password`, { token, new_password: pwd });
+      delete window.__FLAREONIX_ADMIN_RESET_TOKEN__;
       toast.success('Password updated. Sign in with your new password.');
       nav('/admin', { replace: true });
     } catch (err) {
