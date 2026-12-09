@@ -9,7 +9,7 @@ import { AuthCard, authInput, authButton, authButtonStyle } from '@/components/a
 export default function AdminResetPasswordPage() {
   const [params] = useSearchParams();
   const nav = useNavigate();
-  const token = params.get('token') || window.__FLAREONIX_ADMIN_RESET_TOKEN__ || '';
+  const token = window.sessionStorage.getItem('flareonix_admin_reset_token') || '';
   const [pwd, setPwd] = useState('');
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
@@ -22,7 +22,7 @@ export default function AdminResetPasswordPage() {
     setError('');
     try {
       await axios.post(`${API}/admin/reset-password`, { token, new_password: pwd });
-      delete window.__FLAREONIX_ADMIN_RESET_TOKEN__;
+      window.sessionStorage.removeItem('flareonix_admin_reset_token');
       toast.success('Password updated. Sign in with your new password.');
       nav('/admin', { replace: true });
     } catch (err) {
