@@ -409,7 +409,7 @@ def build_admin_auth(db):
             {"$set": {"used": True, "used_at": _now().isoformat()}},
         )
         if not rec:
-            raise HTTPException(400, "This reset link is invalid, already used or expired. Request a new one.")
+            raise HTTPException(409, "This reset link is invalid, already used or expired. Request a new one.")
         # Revoke every outstanding reset link before changing the password. If the
         # credential update then fails, no older link remains usable as a fallback.
         await db.admin_reset_tokens.update_many({"used": False}, {"$set": {"used": True}})
@@ -429,7 +429,7 @@ def build_admin_auth(db):
             )
             if result.matched_count != 1:
                 logger.warning("Admin password reset token was superseded by another credential change")
-                raise HTTPException(400, "This reset link has been superseded. Request a new one.")
+                raise HTTPException(409, "This reset link has been superseded. Request a new one.")
         except HTTPException:
             raise
         except Exception as exc:
