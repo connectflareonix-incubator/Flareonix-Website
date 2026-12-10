@@ -1,6 +1,7 @@
 """Shared fixtures for Flareonix backend tests"""
 import os
 import uuid
+import hashlib
 import asyncio
 from datetime import datetime, timezone, timedelta
 
@@ -54,7 +55,7 @@ def seeded_user(event_loop):
         tok = "tok_" + uuid.uuid4().hex
         await db.user_sessions.insert_one({
             "user_id": uid,
-            "session_token": tok,
+            "session_token_hash": hashlib.sha256(tok.encode("utf-8")).hexdigest(),
             "expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
             "created_at": datetime.now(timezone.utc).isoformat(),
         })
