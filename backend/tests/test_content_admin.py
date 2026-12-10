@@ -4,6 +4,7 @@ testimonials, announcements, users (ban), webhooks, admin metrics + regression.
 """
 import os
 import uuid
+import hashlib
 import time
 import pytest
 import requests
@@ -62,7 +63,7 @@ def seeded_user():
     })
     _db.user_sessions.insert_one({
         "user_id": uid,
-        "session_token": tok,
+        "session_token_hash": hashlib.sha256(tok.encode("utf-8")).hexdigest(),
         "expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
         "created_at": datetime.now(timezone.utc).isoformat(),
     })
@@ -366,7 +367,7 @@ class TestUserBan:
             "role": "user", "created_at": datetime.now(timezone.utc).isoformat(),
         })
         _db.user_sessions.insert_one({
-            "user_id": uid, "session_token": tok,
+            "user_id": uid, "session_token_hash": hashlib.sha256(tok.encode("utf-8")).hexdigest(),
             "expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
             "created_at": datetime.now(timezone.utc).isoformat(),
         })
@@ -382,7 +383,7 @@ class TestUserBan:
         assert r.json().get("is_banned") is True
 
         # Session should be wiped
-        sess = _db.user_sessions.find_one({"session_token": tok})
+        sess = _db.user_sessions.find_one({"session_token_hash": hashlib.sha256(tok.encode("utf-8")).hexdigest()})
         assert sess is None
 
 
