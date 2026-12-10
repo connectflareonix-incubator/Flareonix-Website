@@ -14,8 +14,10 @@ The admin authentication implementation requires these Render/backend environmen
 | `EMAIL_FROM_NAME` | Sender display name; staging default is `Flareonix` |
 | `EMAIL_FROM_EMAIL` | Verified-domain sender address; staging default is `security@flareonix.in` |
 | `EMAIL_REPLY_TO` | Optional monitored reply-to address; omit until one is configured |
+| `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile secret used to verify admin password-recovery challenges; required for the recovery endpoint to operate |
+| `TURNSTILE_ALLOWED_HOSTNAMES` | Comma-separated exact hostnames allowed by the backend Turnstile verifier; defaults to the hostname in `PUBLIC_SITE_URL`. Include the staging preview hostname only in staging configuration. |
 
-Existing backend settings `MONGO_URL` and `DB_NAME` are also required.
+Existing backend settings `MONGO_URL` and `DB_NAME` are also required. The frontend build also needs `REACT_APP_TURNSTILE_SITE_KEY` in Vercel Preview for the hardening branch; it is a public site key, not a secret. Configure the matching secret key only in the staging backend service.
 
 ## Transactional email configuration
 
@@ -31,6 +33,8 @@ Existing backend settings `MONGO_URL` and `DB_NAME` are also required.
 - Admin sessions are JWTs with an eight-hour expiry.
 - Passwords are stored as bcrypt hashes in MongoDB.
 - Five failed attempts from one IP/email pair trigger a 15-minute lockout.
+- Password reset requests require a Cloudflare Turnstile challenge; the backend verifies the token with Cloudflare and checks an explicit hostname allowlist and the action. The allowlist defaults to the hostname in `PUBLIC_SITE_URL`; set it to the exact staging preview hostname when testing preview frontends. Missing secret configuration or verification-service failure fails closed and returns a temporary-unavailable response.
+- Password reset requests are limited to three per rolling 60-minute window using an atomic MongoDB counter. The counter is independent of reset-token expiry and is safe under concurrent requests.
 - Password reset links are single-use and expire after 30 minutes.
 - Password reset invalidates all previously issued admin sessions.
 - Logout revokes the active admin token and clears the HttpOnly cookie.
@@ -39,4 +43,4 @@ Existing backend settings `MONGO_URL` and `DB_NAME` are also required.
 
 ## Deployment caution
 
-Do not deploy until every required variable is configured in the backend host, the exact frontend origin is confirmed, and cross-site cookie behavior has been tested in supported browsers. Do not run admin integration tests against production: they write directly to MongoDB and mutate content. Run them only against a dedicated test database. Admin integration requests must authenticate with the `admin_token` cookie.
+Do not deploy until every required variable is configured in the backend host, the matching Turnstile site key is configured in the frontend build, the exact frontend origin is confirmed, and cross-site cookie behavior has been tested in supported browsers. Keep the Turnstile secret out of Vercel and source control. Do not run admin integration tests against production: they write directly to MongoDB and mutate content. Run them only against a dedicated test database. Admin integration requests must authenticate with the `admin_token` cookie.

@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Depends, Request
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 import re
+from webhook_security import is_allowed_zapier_webhook_url
 from models_extra import (
     BlogPost, BlogPostCreate, BlogPostUpdate, BlogComment, BlogCommentCreate,
     TeamMember, TeamMemberInput,
@@ -374,7 +375,23 @@ def build_content_router(db, verify_admin, get_current_user):
     async def admin_update_webhook(wid: str, inp: WebhookUpdate,
                                    _: str = Depends(verify_admin)):
         update = {k: v for k, v in inp.model_dump().items() if v is not None}
-        await db.webhook_endpoints.update_one({"id": wid}, {"$set": update})
+        existing = await db.webhook_endpoints.find_one({"id": wid}, {"_id": 0})
+        if not existing:
+            raise HTTPException(404, "Webhook not found")
+
+        effective_url = update.get("url", existing.get("url", ""))
+        effective_active = update.get("is_active", existing.get("is_active", False))
+        if (
+            effective_url
+            and not effective_url.startswith("PLACEHOLDER")
+            and not is_allowed_zapier_webhook_url(effective_url)
+        ):
+            raise HTTPException(422, "Webhook URL must be an HTTPS Zapier Catch Hook URL")
+        if effective_active and not is_allowed_zapier_webhook_url(effective_url):
+            raise HTTPException(422, "Set a valid HTTPS Zapier Catch Hook URL before activating the webhook")
+
+        if update:
+            await db.webhook_endpoints.update_one({"id": wid}, {"$set": update})
         return await db.webhook_endpoints.find_one({"id": wid}, {"_id": 0})
 
     @router.post("/admin/webhooks/{wid}/test")
@@ -382,19 +399,25 @@ def build_content_router(db, verify_admin, get_current_user):
         wh = await db.webhook_endpoints.find_one({"id": wid}, {"_id": 0})
         if not wh or not wh.get("url") or wh["url"].startswith("PLACEHOLDER"):
             raise HTTPException(400, "Webhook URL not set")
+        if not is_allowed_zapier_webhook_url(wh["url"]):
+            raise HTTPException(422, "Webhook URL must be an HTTPS Zapier Catch Hook URL")
         import httpx
         try:
-            async with httpx.AsyncClient(timeout=10) as c:
+            async with httpx.AsyncClient(timeout=10, follow_redirects=False) as c:
                 r = await c.post(wh["url"], json={"event": "test", "from": "Flareonix Admin"})
             return {"status_code": r.status_code, "ok": r.status_code < 400}
-        except Exception as e:
-            raise HTTPException(502, f"Webhook test failed: {str(e)[:200]}")
+        except Exception:
+            raise HTTPException(502, "Webhook test failed; verify the Zapier URL and try again")
 
     # ============ USER MGMT ============
 
     @router.get("/admin/users")
     async def admin_list_users(_: str = Depends(verify_admin)):
-        users = await db.users.find({}, {"_id": 0}).sort("created_at", -1).to_list(2000)
+        users = await db.users.find(
+            {},
+            {"_id": 0, "user_id": 1, "email": 1, "name": 1, "picture": 1,
+             "role": 1, "created_at": 1, "is_banned": 1},
+        ).sort("created_at", -1).to_list(2000)
         return users
 
     @router.put("/admin/users/{uid}")
@@ -407,7 +430,11 @@ def build_content_router(db, verify_admin, get_current_user):
             await db.users.update_one({"user_id": uid}, {"$set": update})
             if update.get("is_banned"):
                 await db.user_sessions.delete_many({"user_id": uid})
-        return await db.users.find_one({"user_id": uid}, {"_id": 0})
+        return await db.users.find_one(
+            {"user_id": uid},
+            {"_id": 0, "user_id": 1, "email": 1, "name": 1, "picture": 1,
+             "role": 1, "created_at": 1, "is_banned": 1},
+        )
 
     # ============ DASHBOARD METRICS ============
 
@@ -483,10 +510,15 @@ async def _fire_webhook(db, event_type: str, payload: dict):
         wh = await db.webhook_endpoints.find_one(
             {"is_active": True}, {"_id": 0}
         )
-        if not wh or not wh.get("url") or wh["url"].startswith("PLACEHOLDER"):
+        if (
+            not wh
+            or not wh.get("url")
+            or wh["url"].startswith("PLACEHOLDER")
+            or not is_allowed_zapier_webhook_url(wh["url"])
+        ):
             return
         import httpx
-        async with httpx.AsyncClient(timeout=5) as c:
+        async with httpx.AsyncClient(timeout=5, follow_redirects=False) as c:
             await c.post(wh["url"], json={"event": event_type, "data": payload})
     except Exception:
         pass

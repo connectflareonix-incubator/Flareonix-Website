@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional
 import uuid
 from datetime import datetime, timezone, timedelta
+from urllib.parse import urlsplit
 
 
 ROOT_DIR = Path(__file__).parent
@@ -35,6 +36,15 @@ from admin_auth import build_admin_auth, ensure_admin_credentials  # noqa: E402
 admin_auth_router, verify_admin, verify_admin_reauth = build_admin_auth(db)
 
 
+PUBLIC_USER_FIELDS = ("user_id", "email", "name", "picture", "role", "created_at")
+ADMIN_USER_FIELDS = PUBLIC_USER_FIELDS + ("is_banned",)
+
+
+def _user_view(user: dict, fields=PUBLIC_USER_FIELDS) -> dict:
+    """Return only explicitly approved user fields; never serialize raw MongoDB documents."""
+    return {field: user[field] for field in fields if field in user}
+
+
 async def get_current_user(request: Request):
     """Get current user from session token"""
     session_token = request.cookies.get("session_token")
@@ -48,9 +58,6 @@ async def get_current_user(request: Request):
     
     token_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
     session = await db.user_sessions.find_one({"session_token_hash": token_hash}, {"_id": 0})
-    if not session:
-        # Backward compatibility for sessions issued before token hashing was introduced.
-        session = await db.user_sessions.find_one({"session_token": session_token}, {"_id": 0})
     if not session:
         raise HTTPException(status_code=401, detail="Invalid session")
     
@@ -68,7 +75,7 @@ async def get_current_user(request: Request):
     if user.get("is_banned"):
         raise HTTPException(status_code=403, detail="This account has been suspended")
     
-    return user
+    return _user_view(user)
 
 
 # ==================== MODELS ====================
@@ -295,7 +302,7 @@ async def exchange_session(request: Request, response: Response):
     )
     
     user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
-    return user
+    return _user_view(user)
 
 
 @api_router.post("/auth/google/callback")
@@ -310,7 +317,25 @@ async def google_callback(request: Request, response: Response):
         raise HTTPException(status_code=400, detail="code required")
     if not isinstance(code_verifier, str) or not (43 <= len(code_verifier) <= 128):
         raise HTTPException(status_code=400, detail="Valid PKCE code_verifier required")
-    if not isinstance(redirect_uri, str) or not redirect_uri.startswith("https://") or not redirect_uri.endswith("/auth/callback"):
+    try:
+        parsed_redirect = urlsplit(redirect_uri) if isinstance(redirect_uri, str) else None
+        redirect_origin = (
+            f"{parsed_redirect.scheme}://{parsed_redirect.netloc}".rstrip("/")
+            if parsed_redirect else ""
+        )
+    except ValueError:
+        parsed_redirect = None
+        redirect_origin = ""
+    if (
+        not parsed_redirect
+        or parsed_redirect.scheme != "https"
+        or parsed_redirect.path != "/auth/callback"
+        or parsed_redirect.query
+        or parsed_redirect.fragment
+        or parsed_redirect.username
+        or parsed_redirect.password
+        or redirect_origin not in cors_origins
+    ):
         raise HTTPException(status_code=400, detail="Invalid OAuth redirect URI")
 
     async with httpx.AsyncClient(timeout=20) as client:
@@ -381,7 +406,7 @@ async def google_callback(request: Request, response: Response):
         secure=True, samesite="none", path="/",
         max_age=SESSION_DURATION_DAYS * 24 * 60 * 60)
     user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
-    return user
+    return _user_view(user)
     
 
 @api_router.get("/auth/me")
@@ -396,10 +421,7 @@ async def logout(request: Request, response: Response):
     session_token = request.cookies.get("session_token")
     if session_token:
         token_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
-        deleted = await db.user_sessions.delete_one({"session_token_hash": token_hash})
-        if not deleted.deleted_count:
-            # Backward compatibility for older unhashed sessions.
-            await db.user_sessions.delete_one({"session_token": session_token})
+        await db.user_sessions.delete_one({"session_token_hash": token_hash})
     
     response.delete_cookie(key="session_token", path="/")
     return {"success": True}
@@ -702,7 +724,8 @@ async def get_admin_dashboard(admin: str = Depends(verify_admin)):
         "total_clicks": await db.analytics_clicks.count_documents({})
     }
     
-    recent_users = await db.users.find({}, {"_id": 0}).sort("created_at", -1).to_list(10)
+    recent_user_projection = {"_id": 0, **{field: 1 for field in ADMIN_USER_FIELDS}}
+    recent_users = await db.users.find({}, recent_user_projection).sort("created_at", -1).to_list(10)
     recent_signups = await db.community_signups.find({}, {"_id": 0}).sort("created_at", -1).to_list(10)
     pending_reviews = await db.reviews.find({"status": "pending"}, {"_id": 0}).sort("created_at", -1).to_list(10)
     recent_messages = await db.contact_messages.find({}, {"_id": 0}).sort("created_at", -1).to_list(10)
@@ -719,7 +742,8 @@ async def get_admin_dashboard(admin: str = Depends(verify_admin)):
 @api_router.get("/admin/users")
 async def get_all_users(admin: str = Depends(verify_admin)):
     """Get all users (admin only)"""
-    users = await db.users.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    projection = {"_id": 0, **{field: 1 for field in ADMIN_USER_FIELDS}}
+    users = await db.users.find({}, projection).sort("created_at", -1).to_list(1000)
     return users
 
 
@@ -751,7 +775,8 @@ async def delete_signup(signup_id: str, admin: str = Depends(verify_admin)):
 async def export_data(data_type: str, admin: str = Depends(verify_admin)):
     """Export data as JSON (admin only)"""
     if data_type == "users":
-        data = await db.users.find({}, {"_id": 0}).to_list(10000)
+        projection = {"_id": 0, **{field: 1 for field in ADMIN_USER_FIELDS}}
+        data = await db.users.find({}, projection).to_list(10000)
     elif data_type == "signups":
         data = await db.community_signups.find({}, {"_id": 0}).to_list(10000)
     elif data_type == "reviews":
