@@ -59,9 +59,6 @@ async def get_current_user(request: Request):
     token_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
     session = await db.user_sessions.find_one({"session_token_hash": token_hash}, {"_id": 0})
     if not session:
-        # Backward compatibility for sessions issued before token hashing was introduced.
-        session = await db.user_sessions.find_one({"session_token": session_token}, {"_id": 0})
-    if not session:
         raise HTTPException(status_code=401, detail="Invalid session")
     
     expires_at = session.get("expires_at")
@@ -424,10 +421,7 @@ async def logout(request: Request, response: Response):
     session_token = request.cookies.get("session_token")
     if session_token:
         token_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
-        deleted = await db.user_sessions.delete_one({"session_token_hash": token_hash})
-        if not deleted.deleted_count:
-            # Backward compatibility for older unhashed sessions.
-            await db.user_sessions.delete_one({"session_token": session_token})
+        await db.user_sessions.delete_one({"session_token_hash": token_hash})
     
     response.delete_cookie(key="session_token", path="/")
     return {"success": True}
